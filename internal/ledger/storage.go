@@ -1,4 +1,4 @@
-// internal/ledger/storge.go
+// internal/ledger/storage.go
 package ledger
 
 import (
@@ -6,12 +6,17 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
 var fileWriteMu sync.Mutex
+
+var yearlyFileRegex = regexp.MustCompile(`^(\d{4})\.bean$`)
 
 // AppendBatchTransactions 自动按年份拆分文件并追加写入
 func AppendBatchTransactions(dataDir string, req *BatchTransactions, cfg Config, ctx RequestContext) error {
@@ -84,4 +89,40 @@ func GetYearlyFilePath(dataDir string, dateStr string) string {
 	}
 
 	return filepath.Join(dataDir, fmt.Sprintf("%s.bean", year))
+}
+
+// ListYearlyFiles 枚举指定年份及以前的所有年度账本文件路径（按年份升序）
+func ListYearlyFiles(dataDir string, maxYear int) ([]string, error) {
+	entries, err := os.ReadDir(dataDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read ledger dir error: %w", err)
+	}
+
+	var matchedNames []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		matches := yearlyFileRegex.FindStringSubmatch(name)
+		if len(matches) < 2 {
+			continue
+		}
+		year, err := strconv.Atoi(matches[1])
+		if err != nil || year > maxYear {
+			continue
+		}
+		matchedNames = append(matchedNames, name)
+	}
+
+	slices.Sort(matchedNames)
+
+	paths := make([]string, 0, len(matchedNames))
+	for _, name := range matchedNames {
+		paths = append(paths, filepath.Join(dataDir, name))
+	}
+	return paths, nil
 }

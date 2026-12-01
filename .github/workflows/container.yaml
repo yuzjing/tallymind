@@ -1,0 +1,58 @@
+name: Build and Push Container Image
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+
+# 同一分支连续推送时取消排队中的旧构建
+concurrency:
+  group: container-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-push:
+    name: Build & Push OCI Image (Podman)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Log in to GHCR (Podman)
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Build and Push OCI Image
+        env:
+          RAW_IMAGE: ghcr.io/${{ github.repository }}
+          SHORT_SHA: ${{ github.sha }}
+        run: |
+          IMAGE="${RAW_IMAGE,,}"
+          SHORT_TAG="sha-${SHORT_SHA::7}"
+
+          podman build \
+            --format oci \
+            --file ./Containerfile \
+            --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" \
+            --label "org.opencontainers.image.revision=${{ github.sha }}" \
+            --label "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --tag "${IMAGE}:latest" \
+            --tag "${IMAGE}:${SHORT_TAG}" \
+            .
+
+          podman push "${IMAGE}:latest"
+          podman push "${IMAGE}:${SHORT_TAG}"
+
+      - name: Cleanup Old GHCR Versions (Keep Recent 10)
+        uses: dataaxiom/ghcr-cleanup-action@v1
+        with:
+          keep-n-tagged: 10
+          exclude-tags: latest
+          delete-untagged: true

@@ -71,6 +71,30 @@ type TrendItem struct {
 	Amount float64 `json:"amount"` // 支出金额
 }
 
+// ReceivableAccount 单个待清/往来账户存量视图
+type ReceivableAccount struct {
+	FullAccount string  `json:"full_account"` // 完整科目，如 Assets:Zhaozhao:Receivables:Company
+	Owner       string  `json:"owner"`        // 归属人 (Zhaozhao / Jingjing，无则为空)
+	TargetName  string  `json:"target_name"`  // 往来对象 (Company / Family / 其他扩展子科目)
+	Balance     float64 `json:"balance"`      // 截至期末累计净额 (>0 待收回, <0 溢余)
+	IsSurplus   bool    `json:"is_surplus"`   // 是否为报销溢余 (Balance < 0)
+}
+
+// ReceivableSummary 往来与待清汇总模块 (独立于纯收支口径)
+type ReceivableSummary struct {
+	HasActivity      bool                `json:"has_activity"`      // 本期有往来流水或当前存在未结清余额
+	PeriodLent       float64             `json:"period_lent"`       // 本期新增垫付/借出
+	PeriodRecovered  float64             `json:"period_recovered"`  // 本期回款/已报销
+	TotalOutstanding float64             `json:"total_outstanding"` // 真实待收回总额 (仅汇总 Balance > 0)
+	TotalSurplus     float64             `json:"total_surplus"`     // 溢余总额 (汇总 Balance < 0 的绝对值)
+	Accounts         []ReceivableAccount `json:"accounts"`          // 非零待清账户明细
+}
+
+// PendingAlert Unknown 兜底账户待处理计数
+type PendingAlert struct {
+	Count int `json:"count"` // 命中 *:Pending:Unknown 的交易笔数
+}
+
 // PeriodicReportData 周期财务报表视图模型
 type PeriodicReportData struct {
 	PeriodType string `json:"period_type"`
@@ -104,10 +128,12 @@ type PeriodicReportData struct {
 	PrevSavings       float64 `json:"prev_savings"`
 	SavingsChangeDiff float64 `json:"savings_change_diff"`
 
-	TransactionCount  int            `json:"transaction_count"`
-	CategoryBreakdown []CategoryStat `json:"category_breakdown"`
-	MemberBreakdown   []CategoryStat `json:"member_breakdown"`
-	Trends            []TrendItem    `json:"trends"`
-	TopExpenses       []ExpenseItem  `json:"top_expenses"`
-	JumpURL           string         `json:"jump_url,omitempty"`
+	TransactionCount  int                `json:"transaction_count"`
+	CategoryBreakdown []CategoryStat     `json:"category_breakdown"`
+	MemberBreakdown   []CategoryStat     `json:"member_breakdown"`
+	Trends            []TrendItem        `json:"trends"`
+	TopExpenses       []ExpenseItem      `json:"top_expenses"`
+	Receivables       *ReceivableSummary `json:"receivables,omitempty"`
+	PendingAlert      *PendingAlert      `json:"pending_alert,omitempty"`
+	JumpURL           string             `json:"jump_url,omitempty"`
 }

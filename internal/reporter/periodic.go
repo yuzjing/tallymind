@@ -112,6 +112,11 @@ func GeneratePeriodicReport(basePath string, periodType string, targetTime time.
 		}
 	}
 
+	// 单次补全全历史待清存量与 Unknown 待手动处理笔数
+	if err := populateHistoricalTracking(basePath, endDate, member, data); err != nil {
+		return nil, err
+	}
+
 	// ⭐️ 计算真实天数与日均开销 (修复除零)
 	days := int(endDate.Sub(startDate).Hours()/24) + 1
 	if days <= 0 {

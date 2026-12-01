@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,6 +38,7 @@ type rawTxRecord struct {
 func scanAndAggregatePeriod(basePath string, startDate, endDate time.Time, isYearly bool, targetMember string) (*PeriodicReportData, error) {
 	var records []rawTxRecord
 	var totalExpense, totalIncome float64
+	var periodLent, periodRecovered float64
 	categoryMap := make(map[string]float64)
 	memberExpenseMap := make(map[string]float64)
 	trendMap := make(map[string]float64)
@@ -151,6 +153,13 @@ func scanAndAggregatePeriod(basePath string, startDate, endDate time.Time, isYea
 
 					} else if strings.HasPrefix(account, "Income:") && amt < 0 {
 						totalIncome += -amt
+					} else if isReceivableAccount(account) {
+						// 独立统计周期内往来流量：正数为垫付/借出，负数为回款/报销到账
+						if amt > 0 {
+							periodLent += amt
+						} else if amt < 0 {
+							periodRecovered += -amt
+						}
 					}
 				}
 			}
@@ -249,7 +258,196 @@ func scanAndAggregatePeriod(basePath string, startDate, endDate time.Time, isYea
 		MemberBreakdown:   memberStats,
 		TopExpenses:       topExpenses,
 		Trends:            trends,
+		Receivables: &ReceivableSummary{
+			PeriodLent:      roundFloat(periodLent, 2),
+			PeriodRecovered: roundFloat(periodRecovered, 2),
+		},
 	}, nil
+}
+
+// populateHistoricalTracking 单次扫描历史账本至 asOfDate，补全待清存量与 Unknown 待处理笔数
+func populateHistoricalTracking(basePath string, asOfDate time.Time, targetMember string, data *PeriodicReportData) error {
+	if data == nil {
+		return nil
+	}
+	if data.Receivables == nil {
+		data.Receivables = &ReceivableSummary{}
+	}
+
+	files, err := ledger.ListYearlyFiles(basePath, asOfDate.Year())
+	if err != nil {
+		return err
+	}
+
+	targetMember = strings.ToLower(strings.TrimSpace(targetMember))
+	isFamilyScope := targetMember == "" || targetMember == "family" || targetMember == "all"
+
+	balanceMap := make(map[string]float64)
+	pendingCount := 0
+
+	for _, filePath := range files {
+		file, err := os.Open(filePath)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return fmt.Errorf("open historical ledger error: %w", err)
+		}
+
+		scanner := bufio.NewScanner(file)
+		inValidTx := false
+		txOwner := ""
+		txBeneficiary := ""
+		txHasPending := false
+
+		flushPending := func() {
+			if inValidTx && txHasPending {
+				pendingCount++
+			}
+			inValidTx = false
+			txOwner = ""
+			txBeneficiary = ""
+			txHasPending = false
+		}
+
+		for scanner.Scan() {
+			line := scanner.Text()
+
+			if matches := txHeaderRegex.FindStringSubmatch(line); len(matches) > 0 {
+				flushPending()
+				txDate, err := time.ParseInLocation("2006-01-02", matches[1], asOfDate.Location())
+				if err == nil && !txDate.After(asOfDate) {
+					inValidTx = true
+				}
+				continue
+			}
+
+			if !inValidTx {
+				continue
+			}
+
+			if mMatches := metaRegex.FindStringSubmatch(line); len(mMatches) > 0 {
+				switch mMatches[1] {
+				case "owner":
+					txOwner = mMatches[2]
+				case "beneficiary":
+					txBeneficiary = mMatches[2]
+				case "reporter":
+					if txOwner == "" {
+						txOwner = mMatches[2]
+					}
+				}
+				continue
+			}
+
+			if pMatches := postingRegex.FindStringSubmatch(line); len(pMatches) > 0 {
+				account := pMatches[1]
+				amt, _ := strconv.ParseFloat(pMatches[2], 64)
+
+				if !isFamilyScope {
+					own := strings.ToLower(txOwner)
+					ben := strings.ToLower(txBeneficiary)
+					acc := strings.ToLower(account)
+					if own != targetMember && ben != targetMember && !strings.Contains(acc, ":"+targetMember+":") {
+						continue
+					}
+				}
+
+				if isReceivableAccount(account) {
+					balanceMap[account] += amt
+				}
+				if isPendingAccount(account) {
+					txHasPending = true
+				}
+				continue
+			}
+
+			if strings.TrimSpace(line) == "" {
+				flushPending()
+			}
+		}
+
+		flushPending()
+		if scanErr := scanner.Err(); scanErr != nil {
+			_ = file.Close()
+			return fmt.Errorf("scan historical ledger error: %w", scanErr)
+		}
+		_ = file.Close()
+	}
+
+	var totalOutstanding, totalSurplus float64
+	accounts := make([]ReceivableAccount, 0, len(balanceMap))
+	for fullAcc, rawBal := range balanceMap {
+		bal := roundFloat(rawBal, 2)
+		if math.Abs(bal) < 0.005 {
+			continue
+		}
+		owner, target := parseReceivableAccount(fullAcc)
+		isSurplus := bal < 0
+		if isSurplus {
+			totalSurplus += -bal
+		} else {
+			totalOutstanding += bal
+		}
+		accounts = append(accounts, ReceivableAccount{
+			FullAccount: fullAcc,
+			Owner:       owner,
+			TargetName:  target,
+			Balance:     bal,
+			IsSurplus:   isSurplus,
+		})
+	}
+
+	// 排序：待收回金额从大到小，溢余排在最后
+	sort.Slice(accounts, func(i, j int) bool {
+		if accounts[i].IsSurplus != accounts[j].IsSurplus {
+			return !accounts[i].IsSurplus
+		}
+		if accounts[i].Balance != accounts[j].Balance {
+			return accounts[i].Balance > accounts[j].Balance
+		}
+		return accounts[i].FullAccount < accounts[j].FullAccount
+	})
+
+	data.Receivables.TotalOutstanding = roundFloat(totalOutstanding, 2)
+	data.Receivables.TotalSurplus = roundFloat(totalSurplus, 2)
+	data.Receivables.Accounts = accounts
+	data.Receivables.HasActivity = data.Receivables.PeriodLent > 0 ||
+		data.Receivables.PeriodRecovered > 0 ||
+		len(accounts) > 0
+
+	if pendingCount > 0 {
+		data.PendingAlert = &PendingAlert{Count: pendingCount}
+	}
+
+	return nil
+}
+
+func isReceivableAccount(account string) bool {
+	if !strings.HasPrefix(account, "Assets:") {
+		return false
+	}
+	parts := strings.Split(account, ":")
+	return slices.Index(parts, "Receivables") >= 1
+}
+
+func parseReceivableAccount(account string) (owner, target string) {
+	parts := strings.Split(account, ":")
+	idx := slices.Index(parts, "Receivables")
+	if idx < 0 {
+		return "", account
+	}
+	if idx >= 2 {
+		owner = parts[1]
+	}
+	if idx+1 < len(parts) {
+		target = strings.Join(parts[idx+1:], " > ")
+	}
+	return owner, cmp.Or(target, "待清款项")
+}
+
+func isPendingAccount(account string) bool {
+	return strings.HasSuffix(account, ":Pending:Unknown")
 }
 
 // formatCategory 剥离会计根前缀，并按指定最大层级深度 depth 截断格式化 (纯粹基础函数)
