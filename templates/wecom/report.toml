@@ -10,6 +10,12 @@ content = """
 {{- if .TopExpenses }}
 大额：{{ (index .TopExpenses 0).DisplayName }} (￥{{ printf "%.2f" (index .TopExpenses 0).Amount }})
 {{- end }}
+{{- if and .Receivables .Receivables.HasActivity }}
+往来：垫付 ￥{{ printf "%.2f" .Receivables.PeriodLent }} · 回款 ￥{{ printf "%.2f" .Receivables.PeriodRecovered }} (待收 ￥{{ printf "%.2f" .Receivables.TotalOutstanding }})
+{{- end }}
+{{- if and .PendingAlert (gt .PendingAlert.Count 0) }}
+提示：待手动核实 {{ .PendingAlert.Count }} 笔
+{{- end }}
 ──────────────
 🔗 <a href="{{ .JumpURL }}">查看完整财务分析报表 ›</a>
 """

@@ -108,9 +108,9 @@ func BuildReplyData(batch *ledger.BatchTransactions, jumpURL, imageURL string) R
 				}
 			}
 
-			linkID := ""
+			var meta ledger.Metadata
 			if tx.Meta != nil {
-				linkID = tx.Meta.Link
+				meta = *tx.Meta
 			}
 
 			items = append(items, TransactionItem{
@@ -124,11 +124,11 @@ func BuildReplyData(batch *ledger.BatchTransactions, jumpURL, imageURL string) R
 				Amount:          tx.Amount,
 				Currency:        cmp.Or(tx.Currency, "CNY"),
 				DisplayName:     displayName,
-				Reporter:        cmp.Or(tx.Meta.Reporter, "User"),
-				Owner:           cmp.Or(tx.Meta.Owner, "User"),
-				Beneficiary:     tx.Meta.Beneficiary,
-				SourceChannel:   tx.Meta.SourceChannel,
-				Link:            linkID,
+				Reporter:        cmp.Or(meta.Reporter, "User"),
+				Owner:           cmp.Or(meta.Owner, "User"),
+				Beneficiary:     meta.Beneficiary,
+				SourceChannel:   meta.SourceChannel,
+				Link:            meta.Link,
 				Tags:            cleanTags,
 				Postings:        postingItems,
 			})

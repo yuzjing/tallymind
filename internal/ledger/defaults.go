@@ -59,8 +59,8 @@ func (t *Transaction) EnsureDefaults(cfg Config, ctx RequestContext) {
 
 	// ⭐️ 核心改进 1：支持多分录模式 (postings 优先)
 	if len(t.Postings) > 0 {
-		var totalExpenseSum float64
-		var primaryCat string
+		var totalExpenseSum, positiveSum float64
+		var expenseCat, receivableCat, incomeCat string
 
 		for i := range t.Postings {
 			p := &t.Postings[i]
@@ -68,20 +68,44 @@ func (t *Transaction) EnsureDefaults(cfg Config, ctx RequestContext) {
 			// 自动对 Assets/Liabilities 注入人名命名空间 (如 Assets:Zhaozhao:WeChat:Wallet)
 			p.Account = formatAccountWithOwner(p.Account, t.Meta.Owner)
 
-			// 自动提取主支出金额与第一主类目，为外层卡片及小票提供展示支撑
-			if strings.HasPrefix(p.Account, "Expenses:") && p.Amount > 0 {
+			if p.Amount > 0 {
+				positiveSum += p.Amount
+			}
+
+			// 分别记录支出、往来债权、收入科目，兼容报销溢余/平仓等多分录场景
+			switch {
+			case strings.HasPrefix(p.Account, "Expenses:") && p.Amount > 0:
 				totalExpenseSum += p.Amount
-				if primaryCat == "" {
-					primaryCat = p.Account
+				if expenseCat == "" {
+					expenseCat = p.Account
+				}
+			case strings.Contains(p.Account, ":Receivables:") || strings.Contains(p.Account, ":Prepaid:"):
+				if receivableCat == "" {
+					receivableCat = p.Account
+				}
+			case strings.HasPrefix(p.Account, "Income:"):
+				if incomeCat == "" {
+					incomeCat = p.Account
 				}
 			}
 		}
 
 		if t.Amount == 0 {
-			t.Amount = math.Abs(totalExpenseSum)
+			if totalExpenseSum > 0 {
+				t.Amount = math.Abs(totalExpenseSum)
+			} else {
+				t.Amount = math.Abs(positiveSum)
+			}
 		}
-		if t.Category == "" && primaryCat != "" {
-			t.Category = primaryCat
+		if t.Category == "" {
+			switch t.Type {
+			case "reimburse", "transfer":
+				t.Category = cmp.Or(receivableCat, expenseCat, incomeCat)
+			case "income":
+				t.Category = cmp.Or(incomeCat, receivableCat, expenseCat)
+			default:
+				t.Category = cmp.Or(expenseCat, receivableCat, incomeCat)
+			}
 		}
 
 	} else {

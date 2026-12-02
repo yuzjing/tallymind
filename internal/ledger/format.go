@@ -33,7 +33,7 @@ func (t *Transaction) ToBeancountFormat() string {
 
 	narrationPart := ""
 	if t.Narration != "" {
-		narrationPart = fmt.Sprintf(" \"%s\"", t.Narration)
+		narrationPart = fmt.Sprintf(" \"%s\"", escapeBeanString(t.Narration))
 	}
 
 	flag := "*"
@@ -41,7 +41,7 @@ func (t *Transaction) ToBeancountFormat() string {
 		flag = t.Flag
 	}
 
-	fmt.Fprintf(&builder, "%s %s \"%s\"%s%s%s\n", t.Date, flag, t.Payee, narrationPart, tagString, linkString)
+	fmt.Fprintf(&builder, "%s %s \"%s\"%s%s%s\n", t.Date, flag, escapeBeanString(t.Payee), narrationPart, tagString, linkString)
 
 	owner := ""
 	if t.Meta != nil {
@@ -64,13 +64,13 @@ func (t *Transaction) ToBeancountFormat() string {
 			}
 
 			if fieldVal.Kind() == reflect.String && fieldVal.String() != "" {
-				fmt.Fprintf(&builder, "  %s: \"%s\"\n", keyName, fieldVal.String())
+				fmt.Fprintf(&builder, "  %s: \"%s\"\n", keyName, escapeBeanString(fieldVal.String()))
 			}
 		}
 
 		for k, v := range t.Meta.Extra {
 			if k != "" && v != "" {
-				fmt.Fprintf(&builder, "  %s: \"%s\"\n", k, v)
+				fmt.Fprintf(&builder, "  %s: \"%s\"\n", k, escapeBeanString(v))
 			}
 		}
 	}
@@ -157,7 +157,8 @@ func formatAccountWithOwner(account, owner string) string {
 	if !strings.HasPrefix(acc, "Assets:") && !strings.HasPrefix(acc, "Liabilities:") {
 		return acc
 	}
-	if strings.Contains(acc, "Pending") || strings.Contains(acc, "Unknown") || owner == "" {
+	if strings.Contains(acc, "Pending") || strings.Contains(acc, "Unknown") ||
+		strings.HasPrefix(acc, "Liabilities:Loan:") || owner == "" {
 		return acc
 	}
 
@@ -181,4 +182,10 @@ func capitalize(s string) string {
 		return ""
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+var beanStrReplacer = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\r\n", " ", "\n", " ", "\r", " ")
+
+func escapeBeanString(s string) string {
+	return beanStrReplacer.Replace(s)
 }

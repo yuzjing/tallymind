@@ -66,13 +66,17 @@ func (s *Scheduler) runPeriodLoop(ctx context.Context, task CronTask) {
 // Trigger 执行特定周期的全目标报表生成与分发
 func (s *Scheduler) Trigger(ctx context.Context, period string) {
 	now := time.Now()
-	// 结算上一周期
+	// 结算上一周期 (固定对齐月初 1 号，避免 29/30/31 日 AddDate 溢出到当月)
 	var targetTime time.Time
 	switch period {
 	case "weekly":
 		targetTime = now.AddDate(0, 0, -7)
 	case "monthly":
-		targetTime = now.AddDate(0, -1, 0)
+		targetTime = time.Date(now.Year(), now.Month()-1, 1, 0, 0, 0, 0, now.Location())
+	case "quarterly":
+		targetTime = time.Date(now.Year(), now.Month()-3, 1, 0, 0, 0, 0, now.Location())
+	case "yearly":
+		targetTime = time.Date(now.Year()-1, 1, 1, 0, 0, 0, 0, now.Location())
 	default:
 		targetTime = now
 	}

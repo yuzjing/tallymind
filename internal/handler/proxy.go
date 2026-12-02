@@ -31,7 +31,21 @@ func RegisterPanelProxy(r gin.IRouter, mountPath, targetURL, signSecret string) 
 	}
 
 	cleanMountPath := "/" + strings.Trim(mountPath, "/")
-	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy := &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(target)
+			pr.SetXForwarded()
+			// 剥离一次性 SSO token，避免透传进 Fava 请求与日志
+			if q := pr.Out.URL.Query(); q.Has("token") {
+				q.Del("token")
+				pr.Out.URL.RawQuery = q.Encode()
+			}
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			slog.Error("❌ [Proxy] 转发 Fava 看板失败", "path", r.URL.Path, "err", err)
+			http.Error(w, "财务大盘服务暂不可用，请确认 Fava 容器已启动", http.StatusBadGateway)
+		},
+	}
 
 	unifiedHandler := func(c *gin.Context) {
 		reqPath := c.Request.URL.Path

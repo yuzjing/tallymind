@@ -43,6 +43,11 @@ type AccountingInput struct {
 }
 
 // AccountingService 核心记账业务应用服务 (系统主业务管道门面)
+type receiptEntry struct {
+	data      reporter.ReplyData
+	expiresAt time.Time
+}
+
 type AccountingService struct {
 	cfg          *config.Config
 	llmClient    *llm.Client
@@ -50,7 +55,7 @@ type AccountingService struct {
 
 	// 内存小票临时状态缓存 (并发安全)
 	mu       sync.RWMutex
-	receipts map[string]reporter.ReplyData
+	receipts map[string]receiptEntry
 }
 
 // NewAccountingService 实例化记账核心应用服务
@@ -59,13 +64,16 @@ func NewAccountingService(cfg *config.Config, llmClient *llm.Client) *Accounting
 		cfg:          cfg,
 		llmClient:    llmClient,
 		ledgerConfig: cfg.Ledger,
-		receipts:     make(map[string]reporter.ReplyData),
+		receipts:     make(map[string]receiptEntry),
 	}
 }
 
 // Process 多模态智能记账用例：AI 结构化解析 ➔ 实体反查与双重保底 ➔ 账本落盘 ➔ 生成小票并暂存
 func (s *AccountingService) Process(ctx context.Context, in AccountingInput) (reporter.ReplyData, error) {
 	// 1. 防腐层适配：将通用业务 Attachment 转换为大模型网关所需的 DTO 结构
+	if s.llmClient == nil {
+		return reporter.ReplyData{}, fmt.Errorf("大模型服务未启用或初始化失败，当前处于降级运行状态")
+	}
 	llmAttachments := make([]llm.Attachment, len(in.Attachments))
 	for i, att := range in.Attachments {
 		llmAttachments[i] = llm.Attachment{
@@ -210,18 +218,36 @@ func (s *AccountingService) BuildReceiptURL(id string) string {
 	return fmt.Sprintf("%s/receipt/%s?token=%s", baseURL, id, token)
 }
 
-// SaveReceipt 保存小票展示数据 (基于上限自动淘汰最老数据防内存泄漏)
+// SaveReceipt 保存小票展示数据 (先清理过期条目，满上限时精准淘汰最早过期的条目)
 func (s *AccountingService) SaveReceipt(id string, data reporter.ReplyData) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if len(s.receipts) >= 50 {
-		for k := range s.receipts {
+	now := time.Now()
+	for k, v := range s.receipts {
+		if now.After(v.expiresAt) {
 			delete(s.receipts, k)
-			break
 		}
 	}
-	s.receipts[id] = data
+
+	if len(s.receipts) >= 50 {
+		var oldestKey string
+		var oldestExp time.Time
+		for k, v := range s.receipts {
+			if oldestKey == "" || v.expiresAt.Before(oldestExp) {
+				oldestKey = k
+				oldestExp = v.expiresAt
+			}
+		}
+		if oldestKey != "" {
+			delete(s.receipts, oldestKey)
+		}
+	}
+
+	s.receipts[id] = receiptEntry{
+		data:      data,
+		expiresAt: now.Add(2 * time.Hour),
+	}
 }
 
 // GetReceipt 供 H5 控制器读取小票数据并执行安全验签
@@ -232,8 +258,11 @@ func (s *AccountingService) GetReceipt(id, token string) (reporter.ReplyData, bo
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	data, ok := s.receipts[id]
-	return data, ok
+	entry, ok := s.receipts[id]
+	if !ok {
+		return reporter.ReplyData{}, false
+	}
+	return entry.data, true
 }
 
 // formatContextHints 构造注入给大模型的通用业务上下文与实体对照提示词
