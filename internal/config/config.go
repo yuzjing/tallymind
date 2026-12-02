@@ -188,9 +188,20 @@ func setDefaults(cfg *Config) {
 	cfg.App.ReceiptSignSecret = cmp.Or(cfg.App.ReceiptSignSecret, "tallymind_default_secret_key")
 	cfg.App.ReportTemplate = cmp.Or(cfg.App.ReportTemplate, "web/periodic_report.html")
 
+	// 支持通过容器环境变量覆盖看板拓扑配置 (LookupEnv 允许显式传空值 "" 覆盖 config.toml)
+	if v, ok := os.LookupEnv("PANEL_MODE"); ok {
+		cfg.App.PanelMode = v
+	}
+	if v, ok := os.LookupEnv("PANEL_URL"); ok {
+		cfg.App.PanelURL = v
+	}
+	if v, ok := os.LookupEnv("PANEL_PATH"); ok {
+		cfg.App.PanelPath = v
+	}
+
 	cfg.App.PanelMode = strings.ToLower(strings.TrimSpace(cfg.App.PanelMode))
-	cfg.App.PanelURL = cmp.Or(cfg.App.PanelURL, "")
-	cfg.App.PanelPath = cmp.Or(cfg.App.PanelPath, "")
+	cfg.App.PanelURL = strings.TrimSpace(cfg.App.PanelURL)
+	cfg.App.PanelPath = strings.TrimSpace(cfg.App.PanelPath)
 
 	if rawProxies := strings.TrimSpace(os.Getenv("TRUSTED_PROXIES")); rawProxies != "" {
 		var proxies []string
