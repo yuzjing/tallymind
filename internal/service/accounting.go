@@ -161,16 +161,20 @@ func (s *AccountingService) Process(ctx context.Context, in AccountingInput) (re
 		if len(batch.Transactions) > 0 {
 			// 常规交易：生成 H5 电子小票链接
 			jumpURL = s.BuildReceiptURL(in.MessageID)
-		} else if len(batch.BalanceAssertions) > 0 && s.cfg.App.PanelURL != "" && s.cfg.App.PanelPath != "" {
-			// ⭐️ 对账断言：生成 Fava 资产大盘直达链接
-			ssoToken := crypto.GenerateSignedToken(
-				s.cfg.App.ReceiptSignSecret,
-				"panel_sso",
-				2*time.Hour,
-				crypto.DefaultTokenSignLen,
-			)
-			cleanPath := "/" + strings.Trim(s.cfg.App.PanelPath, "/")
-			jumpURL = fmt.Sprintf("%s%s/?token=%s", strings.TrimRight(s.cfg.App.PublicURL, "/"), cleanPath, ssoToken)
+		} else if len(batch.BalanceAssertions) > 0 {
+			switch s.cfg.App.EffectivePanelMode() {
+			case "proxy":
+				ssoToken := crypto.GenerateSignedToken(
+					s.cfg.App.ReceiptSignSecret,
+					"panel_sso",
+					2*time.Hour,
+					crypto.DefaultTokenSignLen,
+				)
+				cleanPath := "/" + strings.Trim(s.cfg.App.PanelPath, "/")
+				jumpURL = fmt.Sprintf("%s%s/?token=%s", strings.TrimRight(s.cfg.App.PublicURL, "/"), cleanPath, ssoToken)
+			case "direct":
+				jumpURL = strings.TrimSpace(s.cfg.App.PanelURL)
+			}
 		}
 
 		previewImage := extractFirstImageURL(in.Attachments)

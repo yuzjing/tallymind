@@ -97,8 +97,9 @@ func (h *ReportHandler) RenderReport(c *gin.Context) {
 	}
 
 	reportData.Token = token
-	// ⭐️ 5. 动态生成 Fava 大盘直达安全链接 (带 panel_sso 签名 Token)
-	if strings.TrimSpace(h.cfg.App.PanelURL) != "" && strings.TrimSpace(h.cfg.App.PanelPath) != "" {
+	// ⭐️ 5. 按 panel_mode 动态生成大盘直达链接 (proxy 带签名 Token / direct 原样直链)
+	switch h.cfg.App.EffectivePanelMode() {
+	case "proxy":
 		ssoToken := crypto.GenerateSignedToken(
 			h.cfg.App.ReceiptSignSecret,
 			"panel_sso",
@@ -107,6 +108,8 @@ func (h *ReportHandler) RenderReport(c *gin.Context) {
 		)
 		cleanPath := "/" + strings.Trim(h.cfg.App.PanelPath, "/")
 		reportData.PanelPath = fmt.Sprintf("%s/?token=%s", cleanPath, ssoToken)
+	case "direct":
+		reportData.PanelPath = strings.TrimSpace(h.cfg.App.PanelURL)
 	}
 
 	// 即时渲染 templates/web/periodic_report.html

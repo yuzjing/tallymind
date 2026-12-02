@@ -36,13 +36,8 @@ func main() {
 	closeLogger := logger.InitLogger(cfg.Log)
 	defer closeLogger()
 
-	slog.Info("🚀 tallymind 启动中",
-		"env", cfg.App.Env,
-		"port", cfg.App.Port,
-		"public_url", cfg.App.PublicURL,
-		"enable_llm", cfg.App.EnableLLM,
-		"enable_reporter", cfg.App.EnableReporter,
-	)
+	// config.go 已实现 LogValue() 自动打码脱敏，可安全打印完整摘要
+	slog.Info("🚀 tallymind 启动中 | 应用配置", "App", cfg.App)
 	slog.Info("📁 账本存储配置", "data_dir", cfg.Ledger.DataDir, "currency", cfg.Ledger.DefaultCurrency)
 
 	var llmClient *llm.Client
@@ -52,7 +47,7 @@ func main() {
 		if err != nil {
 			slog.Warn("⚠️ 大模型客户端未就绪 (降级运行)", "err", err)
 		} else {
-			slog.Info("🤖 大模型客户端已就绪", "providers_count", len(cfg.LLM.Providers))
+			slog.Info("🤖 大模型客户端已就绪", "llm", cfg.LLM)
 		}
 	} else {
 		slog.Info("⏹️ ENABLE_LLM=false，已关闭大模型功能")
@@ -119,8 +114,7 @@ func main() {
 		}
 
 		r := gin.Default()
-		// 仅信任 DMZ 网段 (cloudflared 所在容器网桥) 与本机回环
-		if err := r.SetTrustedProxies([]string{"10.89.40.0/24", "fd00:89:40::/64", "127.0.0.1", "::1"}); err != nil {
+		if err := r.SetTrustedProxies(cfg.App.TrustedProxies); err != nil {
 			slog.Warn("⚠️ 设置可信代理网段失败", "err", err)
 		}
 
@@ -151,10 +145,17 @@ func main() {
 			slog.Info("已加载企业微信 HTTP 回调插件路由")
 		}
 
-		if err := handler.RegisterPanelProxy(r, cfg.App.PanelPath, cfg.App.PanelURL, cfg.App.ReceiptSignSecret); err != nil {
-			slog.Warn("⚠️ 看板反向代理挂载失败", "err", err)
-		} else if cfg.App.PanelURL != "" {
-			slog.Info("📊 统计大盘反向代理已挂载", "path", cfg.App.PanelPath, "target", cfg.App.PanelURL)
+		switch cfg.App.EffectivePanelMode() {
+		case "proxy":
+			if err := handler.RegisterPanelProxy(r, cfg.App.PanelPath, cfg.App.PanelURL, cfg.App.ReceiptSignSecret); err != nil {
+				slog.Warn("⚠️ 看板反向代理挂载失败", "err", err)
+			} else {
+				slog.Info("📊 统计大盘反向代理已挂载 (SSO 模式)", "path", cfg.App.PanelPath, "target", cfg.App.PanelURL)
+			}
+		case "direct":
+			slog.Info("🔗 统计大盘已启用私有直连模式 (未挂载公网反代)", "url", cfg.App.PanelURL)
+		default:
+			slog.Info("⏹️ 统计大盘入口已关闭")
 		}
 
 		srv = &http.Server{

@@ -25,17 +25,19 @@ type Config struct {
 
 // AppConfig 基础服务配置
 type AppConfig struct {
-	Env               string `toml:"env"`                 // "development" / "production"
-	Debug             bool   `toml:"debug"`               // true / false
-	Port              int    `toml:"port"`                // 监听端口
-	ReceiptSignSecret string `toml:"receipt_sign_secret"` // 小票签名密钥
-	APIToken          string `toml:"api_token"`           // 通用 REST API 鉴权密钥 (可选，留空则不校验)
-	TemplateDir       string `toml:"template_dir"`        // 模板目录路径
-	ReceiptTemplate   string `toml:"receipt_template"`    // 小票模板路径
-	ReportTemplate    string `toml:"report_template"`     // 报告模板路径
-	PublicURL         string `toml:"public_url"`          // 应用外部公网主域名
-	PanelURL          string `toml:"panel_url"`           // 看板后端容器地址
-	PanelPath         string `toml:"panel_path"`          // 看板后端容器地址路径
+	Env               string   `toml:"env"`                 // "development" / "production"
+	Debug             bool     `toml:"debug"`               // true / false
+	Port              int      `toml:"port"`                // 监听端口
+	ReceiptSignSecret string   `toml:"receipt_sign_secret"` // 小票签名密钥
+	APIToken          string   `toml:"api_token"`           // 通用 REST API 鉴权密钥 (可选，留空则不校验)
+	TemplateDir       string   `toml:"template_dir"`        // 模板目录路径
+	ReceiptTemplate   string   `toml:"receipt_template"`    // 小票模板路径
+	ReportTemplate    string   `toml:"report_template"`     // 报告模板路径
+	PublicURL         string   `toml:"public_url"`          // 应用外部公网主域名
+	PanelMode         string   `toml:"panel_mode"`          // 看板模式: "proxy" (公网SSO反代) | "direct" (私网直连) | "off" (关闭)
+	PanelURL          string   `toml:"panel_url"`           // 看板后端容器地址 (proxy模式) 或私有直连地址 (direct模式)
+	PanelPath         string   `toml:"panel_path"`          // 看板动态挂载路由前缀 (仅 proxy 模式使用)
+	TrustedProxies    []string `toml:"trusted_proxies"`     // 可信反向代理网段/IP 列表 (支持环境变量 TRUSTED_PROXIES 覆盖)
 
 	// 功能开关
 	EnableWeComWSS  bool `toml:"enable_wecom_wss"`
@@ -186,8 +188,19 @@ func setDefaults(cfg *Config) {
 	cfg.App.ReceiptSignSecret = cmp.Or(cfg.App.ReceiptSignSecret, "tallymind_default_secret_key")
 	cfg.App.ReportTemplate = cmp.Or(cfg.App.ReportTemplate, "web/periodic_report.html")
 
+	cfg.App.PanelMode = strings.ToLower(strings.TrimSpace(cfg.App.PanelMode))
 	cfg.App.PanelURL = cmp.Or(cfg.App.PanelURL, "")
 	cfg.App.PanelPath = cmp.Or(cfg.App.PanelPath, "")
+
+	if rawProxies := strings.TrimSpace(os.Getenv("TRUSTED_PROXIES")); rawProxies != "" {
+		var proxies []string
+		for p := range strings.SplitSeq(rawProxies, ",") {
+			if trimmed := strings.TrimSpace(p); trimmed != "" {
+				proxies = append(proxies, trimmed)
+			}
+		}
+		cfg.App.TrustedProxies = proxies
+	}
 
 	// Log 默认值注入
 	cfg.Log.Level = cmp.Or(cfg.Log.Level, "info")
@@ -237,13 +250,41 @@ func maskSecret(s string) string {
 	return fmt.Sprintf("%s****%s(len=%d)", string(runes[:4]), string(runes[len(runes)-4:]), len(runes))
 }
 
+// EffectivePanelMode 解析最终生效的大盘模式: "proxy" | "direct" | "off"
+func (a AppConfig) EffectivePanelMode() string {
+	url := strings.TrimSpace(a.PanelURL)
+	path := strings.TrimSpace(a.PanelPath)
+	mode := strings.ToLower(strings.TrimSpace(a.PanelMode))
+
+	if url == "" || mode == "off" {
+		return "off"
+	}
+	switch mode {
+	case "direct":
+		return "direct"
+	case "proxy":
+		if path != "" {
+			return "proxy"
+		}
+		return "off"
+	default:
+		// 未显式指定 panel_mode 时的向后兼容推导：有 path 走 proxy，无 path 走 direct
+		if path != "" {
+			return "proxy"
+		}
+		return "direct"
+	}
+}
+
 func (a AppConfig) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("env", a.Env),
 		slog.Int("port", a.Port),
 		slog.String("public_url", a.PublicURL),
+		slog.String("panel_mode", a.EffectivePanelMode()),
 		slog.String("panel_url", a.PanelURL),
 		slog.String("panel_path", a.PanelPath),
+		slog.String("trusted_proxies", strings.Join(a.TrustedProxies, ",")),
 		slog.String("receipt_sign_secret", maskSecret(a.ReceiptSignSecret)),
 		slog.String("api_token", maskSecret(a.APIToken)),
 		slog.Bool("enable_llm", a.EnableLLM),

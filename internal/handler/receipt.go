@@ -46,9 +46,10 @@ func (h *ReceiptHandler) RenderReceipt(c *gin.Context) {
 		return
 	}
 
-	// 计算动态看板跳转链接：仅当配置了 URL 和 Path 时才拼接
+	// 计算动态看板跳转链接 (proxy 带签名 Token / direct 私网直链 / off 留空隐藏)
 	panelPath := ""
-	if strings.TrimSpace(h.cfg.App.PanelURL) != "" && strings.TrimSpace(h.cfg.App.PanelPath) != "" {
+	switch h.cfg.App.EffectivePanelMode() {
+	case "proxy":
 		ssoToken := crypto.GenerateSignedToken(
 			h.cfg.App.ReceiptSignSecret,
 			"panel_sso",
@@ -56,10 +57,11 @@ func (h *ReceiptHandler) RenderReceipt(c *gin.Context) {
 			crypto.DefaultTokenSignLen,
 		)
 		cleanPath := "/" + strings.Trim(h.cfg.App.PanelPath, "/")
-		// 直连大盘首页并附带 Token
 		panelPath = fmt.Sprintf("%s/?token=%s", cleanPath, ssoToken)
-
-		slog.Debug("🧾 [Receipt] 动态渲染小票大盘直达链接", "panel_path", panelPath)
+		slog.Debug("🧾 [Receipt] 动态渲染小票大盘代理链接", "panel_path", panelPath)
+	case "direct":
+		panelPath = strings.TrimSpace(h.cfg.App.PanelURL)
+		slog.Debug("🧾 [Receipt] 动态渲染小票大盘直连链接", "panel_path", panelPath)
 	}
 
 	// 生成 H5 周期报表安全链接
@@ -82,6 +84,10 @@ func (h *ReceiptHandler) RenderReceipt(c *gin.Context) {
 
 	// 3. 输出 HTML 响应
 	c.Header("Content-Type", "text/html; charset=utf-8")
+	c.Header("Referrer-Policy", "no-referrer")
+	c.Header("Cache-Control", "no-store")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("X-Frame-Options", "SAMEORIGIN")
 	_ = tmpl.Execute(c.Writer, ReceiptPageData{
 		Receipt:    data,
 		NowTime:    time.Now().Format("2006-01-02 15:04:05"),

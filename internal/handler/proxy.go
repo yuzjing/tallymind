@@ -35,7 +35,7 @@ func RegisterPanelProxy(r gin.IRouter, mountPath, targetURL, signSecret string) 
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
 			pr.SetXForwarded()
-			// 剥离一次性 SSO token，避免透传进 Fava 请求与日志
+			// 剥离 token，避免透传给 Fava 日志
 			if q := pr.Out.URL.Query(); q.Has("token") {
 				q.Del("token")
 				pr.Out.URL.RawQuery = q.Encode()
@@ -43,7 +43,7 @@ func RegisterPanelProxy(r gin.IRouter, mountPath, targetURL, signSecret string) 
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			slog.Error("❌ [Proxy] 转发 Fava 看板失败", "path", r.URL.Path, "err", err)
-			http.Error(w, "财务大盘服务暂不可用，请确认 Fava 容器已启动", http.StatusBadGateway)
+			http.Error(w, "财务大盘服务暂不可用，请确认看板容器已启动", http.StatusBadGateway)
 		},
 	}
 
@@ -86,11 +86,16 @@ func RegisterPanelProxy(r gin.IRouter, mountPath, targetURL, signSecret string) 
 					true,    // HttpOnly 防脚本窃取
 				)
 
-				// 阻断浏览器 Referer 携带 ?token=... 外泄，同时保留 0 重定向首屏秒开体验
 				c.Header("Referrer-Policy", "no-referrer")
 
-				// ⭐️ 直接反代给 Fava (0 重定向，首屏秒开！)
-				proxy.ServeHTTP(c.Writer, c.Request)
+				// ⭐️ 下发 HttpOnly Cookie 后执行 302 跳转洗掉地址栏 ?token=...，避免截图/历史/F5 泄露
+				q := c.Request.URL.Query()
+				q.Del("token")
+				cleanTarget := reqPath
+				if encoded := q.Encode(); encoded != "" {
+					cleanTarget += "?" + encoded
+				}
+				c.Redirect(http.StatusFound, cleanTarget)
 				return
 			}
 			slog.Warn("❌ [Proxy] URL 携带的 Token 验签失败或已过期", "path", reqPath)
