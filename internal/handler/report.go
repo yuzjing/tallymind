@@ -68,7 +68,9 @@ func (h *ReportHandler) RenderReport(c *gin.Context) {
 			2*time.Hour,
 			crypto.DefaultTokenSignLen,
 		)
-		c.SetCookie(ReportSessionCookieName, sessionToken, 7200, "/", "", false, true)
+		isHTTPS := c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https")
+		c.SetSameSite(http.SameSiteLaxMode)
+		c.SetCookie(ReportSessionCookieName, sessionToken, 7200, "/", "", isHTTPS, true)
 	}
 
 	// -------------------------------------------------------------
@@ -128,6 +130,10 @@ func (h *ReportHandler) RenderReport(c *gin.Context) {
 	}
 
 	c.Header("Content-Type", "text/html; charset=utf-8")
+	c.Header("Referrer-Policy", "no-referrer")
+	c.Header("Cache-Control", "no-store")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("X-Frame-Options", "SAMEORIGIN")
 	if err := tmpl.Execute(c.Writer, reportData); err != nil {
 		slog.ErrorContext(c.Request.Context(), "执行模板渲染失败", "err", err)
 	}

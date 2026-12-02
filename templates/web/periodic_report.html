@@ -3,6 +3,13 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <script>
+    if (window.location.search.includes('token=')) {
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('token');
+        window.history.replaceState(null, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+    }
+    </script>
     <title>{{ .Title }} - TallyMind</title>
     <!-- 轻量 ECharts CDN -->
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
@@ -176,26 +183,23 @@
         <!-- 2. 5大周期 Tab 导航 -->
         <div class="tabs-container">
             <div class="tabs">
-                <a href="?period=weekly&date={{ .TargetDate }}&token={{ .Token }}" class="tab-item {{ if eq .PeriodType "weekly" }}active{{ end }}">周报</a>
-                <a href="?period=monthly&date={{ .TargetDate }}&token={{ .Token }}" class="tab-item {{ if eq .PeriodType "monthly" }}active{{ end }}">月报</a>
-                <a href="?period=quarterly&date={{ .TargetDate }}&token={{ .Token }}" class="tab-item {{ if eq .PeriodType "quarterly" }}active{{ end }}">季报</a>
-                <a href="?period=yearly&date={{ .TargetDate }}&token={{ .Token }}" class="tab-item {{ if eq .PeriodType "yearly" }}active{{ end }}">年报</a>
-                <a href="?period=custom&start={{ .StartDate }}&end={{ .EndDate }}&token={{ .Token }}" class="tab-item {{ if eq .PeriodType "custom" }}active{{ end }}">自定义</a>
+                <a href="?period=weekly&date={{ .TargetDate }}" class="tab-item {{ if eq .PeriodType "weekly" }}active{{ end }}">周报</a>
+                <a href="?period=monthly&date={{ .TargetDate }}" class="tab-item {{ if eq .PeriodType "monthly" }}active{{ end }}">月报</a>
+                <a href="?period=quarterly&date={{ .TargetDate }}" class="tab-item {{ if eq .PeriodType "quarterly" }}active{{ end }}">季报</a>
+                <a href="?period=yearly&date={{ .TargetDate }}" class="tab-item {{ if eq .PeriodType "yearly" }}active{{ end }}">年报</a>
+                <a href="?period=custom&start={{ .StartDate }}&end={{ .EndDate }}" class="tab-item {{ if eq .PeriodType "custom" }}active{{ end }}">自定义</a>
             </div>
 
             <!-- 时间选择与穿梭 -->
             {{ if eq .PeriodType "custom" }}
             <form class="custom-range-box" method="GET" action="/report">
                 <input type="hidden" name="period" value="custom">
-                <input type="hidden" name="token" value="{{ .Token }}">
                 <input type="date" name="start" value="{{ .StartDate }}" required>
-                <span>至</span>
-                <input type="date" name="end" value="{{ .EndDate }}" required>
                 <button type="submit">查询</button>
             </form>
             {{ else }}
             <div class="period-stepper">
-                <a href="?period={{ .PeriodType }}&date={{ .PrevDate }}&token={{ .Token }}" class="nav-btn">
+                <a href="?period={{ .PeriodType }}&date={{ .PrevDate }}" class="nav-btn">
                     ‹ 上一{{ if eq .PeriodType "weekly" }}周{{ else if eq .PeriodType "monthly" }}月{{ else if eq .PeriodType "quarterly" }}季{{ else }}年{{ end }}
                 </a>
 
@@ -211,7 +215,7 @@
                 </div>
 
                 {{ if .HasNext }}
-                <a href="?period={{ .PeriodType }}&date={{ .NextDate }}&token={{ .Token }}" class="nav-btn">
+                <a href="?period={{ .PeriodType }}&date={{ .NextDate }}" class="nav-btn">
                     下一{{ if eq .PeriodType "weekly" }}周{{ else if eq .PeriodType "monthly" }}月{{ else if eq .PeriodType "quarterly" }}季{{ else }}年{{ end }} ›
                 </a>
                 {{ else }}
@@ -256,7 +260,7 @@
                     {{ if eq .PeriodType "weekly" }}
                     <div>
                         <div class="kpi-sub-title">💵 本周入账</div>
-                        <div class="kpi-sub-val text-green">￥{{ printf "%.0f" .TotalIncome }}</div>
+                        <div class="kpi-sub-val text-green">￥{{ printf "%.2f" .TotalIncome }}</div>
                         <div class="kpi-sub-badge">
                             {{ if gt .TotalIncome 0.0 }}
                             <span class="text-green">流水入账</span>

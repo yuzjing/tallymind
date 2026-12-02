@@ -24,21 +24,23 @@ var (
 )
 
 type rawTxRecord struct {
-	Date          string
-	Payee         string
-	Narration     string
-	Category      string
-	Amount        float64
-	Owner         string
-	Beneficiary   string
-	maxItemAmount float64
+	Date               string
+	Payee              string
+	Narration          string
+	Category           string
+	Amount             float64
+	Owner              string
+	Beneficiary        string
+	maxItemAmount      float64
+	hasIncomeCredit    bool
+	receivablePostings []float64
 }
 
 // scanAndAggregatePeriod 扫描并聚合指定时间区间的全量财务流水
 func scanAndAggregatePeriod(basePath string, startDate, endDate time.Time, isYearly bool, targetMember string) (*PeriodicReportData, error) {
 	var records []rawTxRecord
 	var totalExpense, totalIncome float64
-	var periodLent, periodRecovered float64
+	var periodLent, periodRecovered, surplusCloseAmt float64
 	categoryMap := make(map[string]float64)
 	memberExpenseMap := make(map[string]float64)
 	trendMap := make(map[string]float64)
@@ -62,6 +64,18 @@ func scanAndAggregatePeriod(basePath string, startDate, endDate time.Time, isYea
 
 		flushTx := func() {
 			if currentTx != nil {
+				for _, rAmt := range currentTx.receivablePostings {
+					if rAmt > 0 {
+						// 同笔交易包含 Income: 负分录，说明是报销溢余结转平仓，不是新增垫付
+						if currentTx.hasIncomeCredit {
+							surplusCloseAmt += rAmt
+						} else {
+							periodLent += rAmt
+						}
+					} else if rAmt < 0 {
+						periodRecovered += -rAmt
+					}
+				}
 				if currentTx.Amount > 0 {
 					records = append(records, *currentTx)
 				}
@@ -153,13 +167,11 @@ func scanAndAggregatePeriod(basePath string, startDate, endDate time.Time, isYea
 
 					} else if strings.HasPrefix(account, "Income:") && amt < 0 {
 						totalIncome += -amt
+					} else if strings.HasPrefix(account, "Income:") && amt < 0 {
+						totalIncome += -amt
+						currentTx.hasIncomeCredit = true
 					} else if isReceivableAccount(account) {
-						// 独立统计周期内往来流量：正数为垫付/借出，负数为回款/报销到账
-						if amt > 0 {
-							periodLent += amt
-						} else if amt < 0 {
-							periodRecovered += -amt
-						}
+						currentTx.receivablePostings = append(currentTx.receivablePostings, amt)
 					}
 				}
 			}
@@ -246,6 +258,10 @@ func scanAndAggregatePeriod(basePath string, startDate, endDate time.Time, isYea
 	savingsRate := 0.0
 	if totalIncome > 0 && savings > 0 {
 		savingsRate = (savings / totalIncome) * 100
+	}
+
+	if surplusCloseAmt > 0 && periodRecovered >= surplusCloseAmt {
+		periodRecovered -= surplusCloseAmt
 	}
 
 	return &PeriodicReportData{

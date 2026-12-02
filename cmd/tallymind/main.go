@@ -36,7 +36,13 @@ func main() {
 	closeLogger := logger.InitLogger(cfg.Log)
 	defer closeLogger()
 
-	slog.Info("🚀 tallymind 启动中 | 应用配置", "App", cfg.App)
+	slog.Info("🚀 tallymind 启动中",
+		"env", cfg.App.Env,
+		"port", cfg.App.Port,
+		"public_url", cfg.App.PublicURL,
+		"enable_llm", cfg.App.EnableLLM,
+		"enable_reporter", cfg.App.EnableReporter,
+	)
 	slog.Info("📁 账本存储配置", "data_dir", cfg.Ledger.DataDir, "currency", cfg.Ledger.DefaultCurrency)
 
 	var llmClient *llm.Client
@@ -46,7 +52,7 @@ func main() {
 		if err != nil {
 			slog.Warn("⚠️ 大模型客户端未就绪 (降级运行)", "err", err)
 		} else {
-			slog.Info("🤖 大模型客户端已就绪", "llm", cfg.LLM)
+			slog.Info("🤖 大模型客户端已就绪", "providers_count", len(cfg.LLM.Providers))
 		}
 	} else {
 		slog.Info("⏹️ ENABLE_LLM=false，已关闭大模型功能")
@@ -113,6 +119,10 @@ func main() {
 		}
 
 		r := gin.Default()
+		// 仅信任 DMZ 网段 (cloudflared 所在容器网桥) 与本机回环
+		if err := r.SetTrustedProxies([]string{"10.89.40.0/24", "fd00:89:40::/64", "127.0.0.1", "::1"}); err != nil {
+			slog.Warn("⚠️ 设置可信代理网段失败", "err", err)
+		}
 
 		if cfg.App.Env != "production" {
 			r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
