@@ -11,7 +11,7 @@ receipt_sign_secret = ""                     # 小票安全验签私钥 (2 小�
 report_template = ""                         # 报表模板路径
 # 资产看板模式:
 # - "proxy" : 公网 SSO 安全反代 (panel_url 填内网容器如 http://tallyview:5000，panel_path 填挂载路径)
-# - "direct": 私有域名直连 (不挂载公网反代且不带 token，panel_url 填私网域名如 https://tallyview.lab.528900.xyz)
+# - "direct": 私有域名直连 (不挂载公网反代且不带 token，panel_url 填私网域名如)
 # - "off"   : 彻底关闭看板入口与反代
 panel_mode = "proxy"
 panel_url = "http://panel:5000"
